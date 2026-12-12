@@ -1,0 +1,7 @@
+[theme]
+primaryColor = "#0f766e"
+backgroundColor = "#ffffff"
+secondaryBackgroundColor = "#f4f7f8"
+textColor = "#111827"
+baseRadius = "0.5rem"
+showWidgetBorder = true
