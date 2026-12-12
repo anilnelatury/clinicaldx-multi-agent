@@ -25,6 +25,7 @@ from clinical_tools import (
     check_drug_safety,
     lookup_diagnostic_panel,
     lookup_disease_criteria,
+    lookup_disease_treatment,
 )
 
 GROQ_MODEL = "openai/gpt-oss-120b"
@@ -58,12 +59,41 @@ class SafetyAudit(BaseModel):
     )
 
 
+class MedicineRecommendation(BaseModel):
+    medicine_name: str = Field(description="Generic medicine name (and class if helpful).")
+    indication: str = Field(description="Target disease or symptom being treated.")
+    dose_and_route: str = Field(description="Typical adult dose, route (IV/PO/SC), and frequency.")
+    safety_note: str = Field(description="Allergy, renal/hepatic adjustment, or monitoring note.")
+
+
+class ClinicalReport(BaseModel):
+    primary_suspected_disease: str = Field(
+        description="Most likely primary disease/syndrome driving the presentation."
+    )
+    medications_to_hold_or_avoid: list[str] = Field(
+        description="Current meds to hold or drug classes strictly avoided given allergies/comorbidities."
+    )
+    recommended_medicines: list[MedicineRecommendation] = Field(
+        description="Specific medicines needed for the affected disease, adjusted for allergies and organ function."
+    )
+    narrative_plan: str = Field(
+        description=(
+            "Concise physician-ready markdown report (under 250 words) with 5 short sections: "
+            "1. Clinical Summary & Acuity, 2. Ranked Differential, "
+            "3. Prioritized Workup, 4. Management & Medicines, 5. Red Flags & Disposition."
+        )
+    )
+
+
 class ClinicalState(TypedDict):
     patient_case: str
     acuity: str
     primary_systems: list[str]
     triage_summary: str
     specialist_reports: Annotated[list[dict], operator.add]
+    primary_disease: str
+    recommended_medicines: list[dict]
+    medications_to_hold: list[str]
     draft_plan: str
     revision_round: int
     safety_verdict: str
@@ -86,21 +116,32 @@ def build_clinical_graph(api_key: str):
         model=GROQ_MODEL,
         api_key=api_key,
         temperature=0.0,
-        max_tokens=1600,
+        max_tokens=1200,
         reasoning_effort="low",
-        max_retries=6,
+        max_retries=8,
+    )
+    synthesizer_model = ChatGroq(
+        model=GROQ_MODEL,
+        api_key=api_key,
+        temperature=0.0,
+        max_tokens=1900,
+        reasoning_effort="low",
+        max_retries=8,
     )
     specialist_model = ChatGroq(
         model=GROQ_MODEL,
         api_key=api_key,
         temperature=0.1,
-        max_tokens=1500,
+        max_tokens=750,
         reasoning_effort="low",
-        max_retries=6,
+        max_retries=8,
     )
 
     triage_llm = base_model.with_structured_output(
         TriageAssessment, method="json_schema", strict=True
+    )
+    synthesizer_llm = synthesizer_model.with_structured_output(
+        ClinicalReport, method="json_schema", strict=True
     )
     reviewer_llm = base_model.with_structured_output(
         SafetyAudit, method="json_schema", strict=True
@@ -112,9 +153,9 @@ def build_clinical_graph(api_key: str):
         system_prompt=(
             "You are a senior Internal Medicine & Differential Diagnosis Specialist. "
             "Use your tools to check disease criteria and clinical scores when relevant. "
-            "Provide a ranked Top-4 differential diagnosis with likelihood (High/Moderate/Low), "
-            "supporting vs. refuting features, and critical 'must-not-miss' life-threatening mimics. "
-            "Be concise, structured with markdown bullets, and grounded in the patient's data."
+            "Provide a ranked Top-3 differential diagnosis with likelihood (High/Moderate/Low), "
+            "key supporting features, and critical 'must-not-miss' mimics. "
+            "Keep your response concise (under 180 words) using short markdown bullets."
         ),
     )
 
@@ -124,22 +165,20 @@ def build_clinical_graph(api_key: str):
         system_prompt=(
             "You are a Diagnostic Workup & Laboratory Strategist. "
             "Use lookup_diagnostic_panel to verify high-yield tests. "
-            "Output a prioritized workup split into: (1) Immediate Bedside/STAT Tests, "
-            "(2) Targeted Labs & Cultures, and (3) Imaging & Confirmatory Studies, "
-            "with a brief clinical rationale for each."
+            "Output a concise prioritized workup: (1) STAT Bedside/Labs, (2) Cultures/Targeted Labs, "
+            "(3) Imaging, with a one-line rationale each. Keep under 160 words."
         ),
     )
 
     pharmacology_agent = create_agent(
         model=specialist_model,
-        tools=[check_drug_safety],
+        tools=[lookup_disease_treatment, check_drug_safety],
         system_prompt=(
             "You are a Clinical Pharmacology & Medication Safety Specialist. "
-            "Use check_drug_safety to screen the patient's current medications, comorbidities, "
-            "and likely empiric/symptomatic treatments. Explicitly list: "
-            "(1) Medications to HOLD or AVOID (and why), "
-            "(2) Safe empiric/initial therapy options adjusted for organ function & allergies, and "
-            "(3) Key monitoring parameters (e.g., K+, Cr, INR, QTc)."
+            "Use lookup_disease_treatment for first-line/alternative medicines for the suspected disease(s), "
+            "then check_drug_safety against the patient's meds, allergies, and comorbidities. "
+            "List concisely (under 200 words): (1) Recommended medicines (drug, dose/route, safe alternative if allergic/renal), "
+            "(2) Meds to HOLD/AVOID, (3) Key labs to monitor."
         ),
     )
 
@@ -204,21 +243,20 @@ def build_clinical_graph(api_key: str):
 
         prompt = (
             "You are the Attending Chief Medical Synthesizer. Integrate the parallel specialist reports "
-            "into a clear, actionable Clinical Assessment & Management Plan for the treating physician.\n\n"
-            "Required sections:\n"
-            "1. **Clinical Summary & Acuity**\n"
-            "2. **Ranked Differential Diagnosis** (including must-not-miss mimics)\n"
-            "3. **Prioritized Diagnostic Workup** (STAT vs. follow-up)\n"
-            "4. **Safe Initial Management & Medication Adjustments** (explicitly honoring allergies, renal/hepatic function, and drugs to hold)\n"
-            "5. **Red Flags, Escalation Criteria & Disposition**\n\n"
+            "into a clear, actionable Clinical Assessment & Treatment Report for the treating physician.\n\n"
+            "Make sure `recommended_medicines` lists every specific medicine needed for the suspected affected disease "
+            "(with dose, route, and safety/allergy/renal notes), and `medications_to_hold_or_avoid` lists drugs to stop or avoid.\n\n"
             f"Patient Case:\n{state['patient_case']}\n\n"
             f"Triage: {state['acuity']} — {state['triage_summary']}\n\n"
             f"Specialist Reports:\n{reports_text}"
             f"{feedback_block}"
         )
-        reply = base_model.invoke(prompt)
+        report: ClinicalReport = synthesizer_llm.invoke(prompt)
         return {
-            "draft_plan": reply.content.strip(),
+            "primary_disease": report.primary_suspected_disease,
+            "recommended_medicines": [m.model_dump() for m in report.recommended_medicines],
+            "medications_to_hold": report.medications_to_hold_or_avoid,
+            "draft_plan": report.narrative_plan.strip(),
             "revision_round": revision_round + 1,
         }
 

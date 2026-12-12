@@ -158,6 +158,99 @@ def check_drug_safety(medication_or_context: str) -> str:
     return "\n\n".join(matches[:5])
 
 
+DISEASE_TREATMENT_DB: dict[str, str] = {
+    "sepsis": (
+        "Sepsis / Septic Shock First-Line Medicines:\n"
+        "- Fluid resuscitation: Balanced crystalloids (Lactated Ringer's or Plasma-Lyte) 30 mL/kg IV within 3h.\n"
+        "- Broad-spectrum IV antibiotics within 1h: Piperacillin-tazobactam 4.5 g IV q6h (OR Cefepime 2 g IV q8h) + Vancomycin 15-20 mg/kg IV q8-12h. "
+        "If severe penicillin anaphylaxis: Aztreonam 2 g IV q8h + Vancomycin (or Levofloxacin 750 mg IV q24h if uro-sepsis).\n"
+        "- Vasopressor (if MAP < 65 mmHg after fluids): Norepinephrine IV infusion titrated to MAP >= 65 mmHg.\n"
+        "- Antipyretic: Acetaminophen 650-1000 mg PO/IV q6h PRN (avoid NSAIDs in AKI/sepsis)."
+    ),
+    "dka": (
+        "Diabetic Ketoacidosis (DKA) First-Line Medicines:\n"
+        "- IV Fluids: 0.9% NaCl 1 L/hr initially, then 0.45% NaCl or balanced crystalloid; add D5W when glucose < 200 mg/dL.\n"
+        "- Insulin (ONLY if K+ >= 3.3 mEq/L): Regular Insulin 0.1 units/kg IV bolus, then 0.1 units/kg/hr IV infusion.\n"
+        "- Potassium replacement: KCl 20-40 mEq/L in IV fluids if K+ 3.3-5.2 mEq/L (hold insulin & give KCl first if K+ < 3.3).\n"
+        "- Hold SGLT2 inhibitors (empagliflozin) and Metformin immediately."
+    ),
+    "pulmonary embolism": (
+        "Pulmonary Embolism (PE) First-Line Medicines:\n"
+        "- Anticoagulation (start immediately if high suspicion & no active bleed): Unfractionated Heparin (UFH) IV bolus 80 units/kg + 18 units/kg/hr "
+        "(preferred if renal impairment, high bleed risk, or possible thrombolysis) OR LMWH (Enoxaparin 1 mg/kg SC q12h if CrCl > 30) OR Apixaban 10 mg PO BID x7d.\n"
+        "- Massive PE (hypotension): Systemic thrombolysis (Alteplase 100 mg IV over 2h) if no contraindications.\n"
+        "- Supplemental O2 to keep SpO2 >= 94%."
+    ),
+    "acute coronary syndrome": (
+        "Acute Coronary Syndrome (ACS) First-Line Medicines:\n"
+        "- Antiplatelets: Aspirin 325 mg chewed STAT + P2Y12 inhibitor (Ticagrelor 180 mg load or Clopidogrel 300-600 mg load).\n"
+        "- Anticoagulation: UFH IV or Enoxaparin 1 mg/kg SC q12h.\n"
+        "- Anti-ischemic: Nitroglycerin 0.4 mg SL q5min x3 PRN (avoid if SBP < 90 or RV infarct); Morphine only for refractory pain.\n"
+        "- High-intensity statin: Atorvastatin 80 mg PO daily; Beta-blocker (Metoprolol) once hemodynamically stable."
+    ),
+    "meningitis": (
+        "Bacterial Meningitis First-Line Medicines (give STAT after blood cultures):\n"
+        "- Empiric IV antibiotics: Ceftriaxone 2 g IV q12h + Vancomycin 15-20 mg/kg IV q8-12h; add Ampicillin 2 g IV q4h if age >= 50 or immunocompromised (Listeria). "
+        "If severe beta-lactam allergy: Moxifloxacin 400 mg IV q24h + Vancomycin (+ TMP-SMX for Listeria).\n"
+        "- Adjunctive steroid: Dexamethasone 0.15 mg/kg IV q6h x4 days (give before or with first antibiotic dose)."
+    ),
+    "acute pancreatitis": (
+        "Acute Pancreatitis First-Line Medicines:\n"
+        "- IV Fluids: Lactated Ringer's 5-10 mL/kg/hr initially (goal-directed, avoid over-resuscitation).\n"
+        "- Analgesia: Acetaminophen 1 g IV/PO q6h + cautious IV opioids (Hydromorphone 0.5-1 mg IV q4h PRN) if severe pain.\n"
+        "- Antiemetic: Ondansetron 4 mg IV q6-8h PRN.\n"
+        "- Note: No prophylactic antibiotics unless documented infected necrosis or concurrent cholangitis."
+    ),
+    "cholangitis": (
+        "Acute Cholangitis First-Line Medicines:\n"
+        "- IV Fluids: Balanced crystalloids for hemodynamic stabilization.\n"
+        "- Empiric biliary-penetrating IV antibiotics: Piperacillin-tazobactam 4.5 g IV q6h (OR Cefepime 2 g IV q8h + Metronidazole 500 mg IV q8h). "
+        "If severe penicillin allergy: Ciprofloxacin 400 mg IV q12h + Metronidazole 500 mg IV q8h (or Aztreonam + Metronidazole + Vancomycin).\n"
+        "- Urgent biliary decompression (ERCP) alongside medical therapy."
+    ),
+    "dengue": (
+        "Dengue Fever / Severe Dengue First-Line Medicines:\n"
+        "- Antipyretic/Analgesic: Acetaminophen (Paracetamol) 500-650 mg PO q6h PRN (max 3-4 g/day).\n"
+        "- STRICTLY AVOID NSAIDs (ibuprofen, diclofenac, ketorolac) and Aspirin due to thrombocytopenia & severe bleeding risk.\n"
+        "- Hydration: Oral rehydration solution (ORS) or cautious isotonic IV crystalloids (0.9% NaCl / LR) if warning signs or plasma leakage."
+    ),
+    "pneumonia": (
+        "Community-Acquired Pneumonia (CAP) First-Line Medicines:\n"
+        "- Inpatient non-ICU: Ceftriaxone 1-2 g IV q24h + Azithromycin 500 mg IV/PO q24h (OR respiratory fluoroquinolone: Levofloxacin 750 mg IV/PO q24h).\n"
+        "- Outpatient healthy: Amoxicillin 1 g PO TID or Doxycycline 100 mg PO BID.\n"
+        "- Supplemental O2 if SpO2 < 92%; antipyretic Acetaminophen PRN."
+    ),
+    "heart failure": (
+        "Acute Decompensated Heart Failure (ADHF) First-Line Medicines:\n"
+        "- IV Loop Diuretic: Furosemide 40 mg IV (or 1-2.5x home oral daily dose) to relieve congestion.\n"
+        "- Vasodilator (if hypertensive/normotensive): IV Nitroglycerin or oral/SL nitrates.\n"
+        "- Oxygen / NIV (BiPAP) if hypoxic or respiratory distress; hold beta-blocker only if cardiogenic shock."
+    ),
+    "lupus": (
+        "Systemic Lupus Erythematosus (SLE) Flare First-Line Medicines:\n"
+        "- Mild-moderate flare: Prednisone 0.5 mg/kg/day PO taper + continue/start Hydroxychloroquine 200-400 mg PO daily.\n"
+        "- Severe organ-threatening flare (e.g., lupus nephritis/CNS): Methylprednisolone 500-1000 mg IV daily x3 days + immunosuppression (Mycophenolate mofetil or Cyclophosphamide) after ruling out infection."
+    ),
+}
+
+
+@tool
+def lookup_disease_treatment(disease_or_syndrome: str) -> str:
+    """Look up evidence-based first-line medicines, dosing, routes, and alternatives for a suspected disease."""
+    query = disease_or_syndrome.lower()
+    matches = [
+        val for key, val in DISEASE_TREATMENT_DB.items()
+        if key in query or any(w in val.lower() for w in query.split() if len(w) > 3)
+    ]
+    if not matches:
+        return (
+            "No exact local regimen indexed for '" + disease_or_syndrome + "'. "
+            "Available indexed regimens: " + ", ".join(DISEASE_TREATMENT_DB.keys()) + ". "
+            "Recommend guideline-directed therapy adjusted for allergies and renal/hepatic function."
+        )
+    return "\n\n".join(matches[:3])
+
+
 @tool
 def calculate_clinical_score(score_name: str) -> str:
     """Retrieve scoring criteria for validated clinical risk scores: qSOFA, Wells PE, CURB-65, or HEART."""

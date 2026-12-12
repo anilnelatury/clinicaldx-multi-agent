@@ -2,7 +2,9 @@
 
 import os
 import time
+from datetime import datetime
 
+import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
@@ -195,6 +197,9 @@ if submitted:
             "primary_systems": [],
             "triage_summary": "",
             "specialist_reports": [],
+            "primary_disease": "",
+            "recommended_medicines": [],
+            "medications_to_hold": [],
             "draft_plan": "",
             "revision_round": 0,
             "safety_verdict": "",
@@ -285,24 +290,84 @@ if result:
         height="stretch",
     )
 
-    tab_plan, tab_specialists, tab_audit, tab_arch = st.tabs(
+    tab_report, tab_specialists, tab_audit, tab_arch = st.tabs(
         [
-            ":material/assignment: Final clinical plan",
+            ":material/assignment: Clinical report & medicines",
             ":material/groups: Parallel specialist reports",
             ":material/verified_user: Safety & reflection audit",
             ":material/hub: Architecture & benefits",
         ]
     )
 
-    with tab_plan:
+    with tab_report:
+        primary_disease = result.get("primary_disease") or "Pending confirmation"
+        meds = result.get("recommended_medicines", [])
+        hold_meds = result.get("medications_to_hold", [])
+
         with st.container(border=True):
-            st.markdown(f"**Primary organ systems:** {', '.join(result['primary_systems'])}")
+            st.subheader("Clinical consultation report", anchor=False)
+            r1, r2 = st.columns(2)
+            with r1:
+                st.markdown(f"**Primary suspected disease:** {primary_disease}")
+                st.markdown(f"**Primary organ systems:** {', '.join(result['primary_systems'])}")
+            with r2:
+                st.markdown(f"**Triage acuity:** `{result['acuity']}`")
+                st.markdown(f"**Safety audit sign-off:** `{result['safety_verdict']}` ({result['safety_score']}/10)")
             st.markdown(f"**Triage summary:** {result['triage_summary']}")
+
+        st.subheader("Medicines needed for affected disease", anchor=False)
+        if meds:
+            meds_df = pd.DataFrame(meds).rename(
+                columns={
+                    "medicine_name": "Medicine",
+                    "indication": "Indication",
+                    "dose_and_route": "Dose & route",
+                    "safety_note": "Safety & monitoring note",
+                }
+            )
+            st.dataframe(
+                meds_df,
+                hide_index=True,
+                alt="Recommended medicines, dosing, and safety notes for the affected disease",
+            )
+        else:
+            st.info("No structured medication list was returned; see the narrative plan below.")
+
+        if hold_meds:
+            st.warning(
+                "\n".join(f"- {item}" for item in hold_meds),
+                title="Medications to hold or avoid",
+                icon=":material/medication_liquid:",
+            )
+
+        st.subheader("Full clinical assessment & plan", anchor=False)
         st.markdown(result["draft_plan"])
+
+        meds_md = "\n".join(
+            f"| {m.get('medicine_name', '')} | {m.get('indication', '')} | "
+            f"{m.get('dose_and_route', '')} | {m.get('safety_note', '')} |"
+            for m in meds
+        )
+        hold_md = "\n".join(f"- {item}" for item in hold_meds) if hold_meds else "- None flagged"
+        full_report_md = (
+            f"# ClinicalDx Consultation Report\n"
+            f"- **Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+            f"- **Primary Suspected Disease:** {primary_disease}\n"
+            f"- **Triage Acuity:** {result['acuity']}\n"
+            f"- **Primary Organ Systems:** {', '.join(result['primary_systems'])}\n"
+            f"- **Safety Audit:** {result['safety_verdict']} ({result['safety_score']}/10)\n\n"
+            f"## Patient Case\n{result['patient_case']}\n\n"
+            f"## Recommended Medicines for Affected Disease\n"
+            f"| Medicine | Indication | Dose & Route | Safety & Monitoring Note |\n"
+            f"|---|---|---|---|\n"
+            f"{meds_md}\n\n"
+            f"## Medications to Hold or Avoid\n{hold_md}\n\n"
+            f"## Clinical Assessment & Management Plan\n{result['draft_plan']}\n"
+        )
         st.download_button(
-            label="Download clinical plan (Markdown)",
-            data=result["draft_plan"],
-            file_name="clinicaldx_plan.md",
+            label="Download complete clinical report (Markdown)",
+            data=full_report_md,
+            file_name="clinicaldx_report.md",
             mime="text/markdown",
             icon=":material/download:",
         )
