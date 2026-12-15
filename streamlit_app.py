@@ -1,5 +1,6 @@
-"""ClinicalDx — Multi-Agent Disease Triage, Parallel Workup & Safety Review."""
+"""ClinicalDx — Multi-Agent Disease Triage, Parallel Workup, Diet & Safety Review."""
 
+import io
 import os
 import time
 from datetime import datetime
@@ -7,8 +8,10 @@ from datetime import datetime
 import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
+from PIL import Image, ImageStat
+from pypdf import PdfReader
 
-from clinical_graph import GROQ_MODEL, build_clinical_graph
+from clinical_graph import GROQ_MODEL, analyze_food_ingredients, build_clinical_graph
 
 load_dotenv()
 
@@ -18,9 +21,39 @@ st.set_page_config(
     layout="wide",
 )
 
+PATIENT_GROUPS = ["Adult Male", "Adult Female", "Child (Male)", "Child (Female)"]
+DIET_OPTIONS = ["Vegetarian", "Non-Vegetarian", "Vegan"]
+IMAGING_MODALITIES = ["None", "X-Ray", "CT Scan", "MRI"]
+
+DISEASE_OPTIONS = [
+    "Auto-detect from symptoms",
+    "Sepsis / Septic Shock",
+    "Diabetic Ketoacidosis (DKA)",
+    "Pulmonary Embolism (PE)",
+    "Acute Coronary Syndrome (ACS)",
+    "Bacterial Meningitis",
+    "Acute Pancreatitis",
+    "Acute Cholangitis",
+    "Dengue Fever",
+    "Community-Acquired Pneumonia",
+    "Acute Decompensated Heart Failure",
+    "Systemic Lupus Erythematosus (SLE)",
+    "Typhoid / Enteric Fever",
+    "Malaria",
+    "Chronic Kidney Disease (CKD) Flare",
+    "Asthma / COPD Exacerbation",
+    "Acute Ischemic Stroke / TIA",
+    "Acute Appendicitis",
+    "Acute Viral Hepatitis",
+]
+
 SAMPLE_CASES = {
-    "Complex sepsis + DKA overlap (CKD on metformin)": {
-        "age_sex": "64-year-old male",
+    "Adult Male: Sepsis + DKA overlap (CKD on metformin)": {
+        "patient_group": "Adult Male",
+        "age_text": "64 years",
+        "weight_kg": "74",
+        "diet_preference": "Vegetarian",
+        "focus_disease": "Auto-detect from symptoms",
         "vitals": "T 38.9 C, HR 118 bpm, BP 92/58 mmHg, RR 26/min, SpO2 94% on RA",
         "hpi": (
             "3 days of progressive dysuria, flank pain, nausea, vomiting, and confusion since this morning. "
@@ -29,9 +62,32 @@ SAMPLE_CASES = {
         "comorbidities": "Type 2 diabetes mellitus, Stage 3b CKD (baseline eGFR 38), hypertension",
         "medications": "Metformin 1000 mg BID, Lisinopril 20 mg daily, Empagliflozin 10 mg daily",
         "allergies": "Penicillin (anaphylaxis/urticaria)",
+        "imaging_modality": "CT Scan",
+        "imaging_findings": "Non-contrast CT abdomen/pelvis: Left perinephric fat stranding and mild hydronephrosis; no obstructing calculus.",
     },
-    "Acute chest pain & dyspnea (post-op on warfarin)": {
-        "age_sex": "58-year-old female",
+    "Child (Female): Severe pneumonia & wheezing (6 yrs)": {
+        "patient_group": "Child (Female)",
+        "age_text": "6 years",
+        "weight_kg": "20",
+        "diet_preference": "Non-Vegetarian",
+        "focus_disease": "Community-Acquired Pneumonia",
+        "vitals": "T 39.1 C, HR 132 bpm, BP 94/60 mmHg, RR 34/min, SpO2 90% on RA",
+        "hpi": (
+            "4 days of high fever, productive cough, fast breathing, and subcostal retractions. "
+            "Poor oral intake today and persistent wheezing."
+        ),
+        "comorbidities": "Mild persistent childhood asthma",
+        "medications": "Albuterol inhaler PRN",
+        "allergies": "No known drug allergies (NKDA)",
+        "imaging_modality": "X-Ray",
+        "imaging_findings": "CXR PA: Right lower lobe alveolar consolidation with air bronchograms; mild hyperinflation; no pleural effusion.",
+    },
+    "Adult Female: Acute chest pain & dyspnea (post-op on warfarin)": {
+        "patient_group": "Adult Female",
+        "age_text": "58 years",
+        "weight_kg": "78",
+        "diet_preference": "Vegan",
+        "focus_disease": "Pulmonary Embolism (PE)",
         "vitals": "T 37.3 C, HR 112 bpm, BP 104/68 mmHg, RR 24/min, SpO2 89% on RA",
         "hpi": (
             "Sudden-onset pleuritic right-sided chest pain and dyspnea 10 days after total knee arthroplasty. "
@@ -40,20 +96,15 @@ SAMPLE_CASES = {
         "comorbidities": "Atrial fibrillation, osteoarthritis, obesity, prior peptic ulcer",
         "medications": "Warfarin 5 mg daily (missed last 5 days around surgery), Metoprolol 50 mg daily",
         "allergies": "Iodinated contrast (mild hives); Aspirin (GI bleed)",
+        "imaging_modality": "MRI",
+        "imaging_findings": "Lower extremity venous Doppler + MRA chest (contrast-sparing): Left popliteal DVT; filling defect in right interlobar pulmonary artery.",
     },
-    "Fever, RUQ pain & jaundice (biliary vs pancreatitis)": {
-        "age_sex": "71-year-old female",
-        "vitals": "T 39.2 C, HR 122 bpm, BP 88/54 mmHg, RR 22/min, SpO2 95% on RA",
-        "hpi": (
-            "Severe epigastric and RUQ abdominal pain radiating to the back for 18 hours, "
-            "accompanied by rigors, scleral icterus, dark urine, and new-onset lethargy."
-        ),
-        "comorbidities": "Cholelithiasis, hypertriglyceridemia, coronary artery disease",
-        "medications": "Atorvastatin 40 mg daily, Clopidogrel 75 mg daily",
-        "allergies": "No known drug allergies (NKDA)",
-    },
-    "Fever, rash & arthralgia (dengue vs autoimmune)": {
-        "age_sex": "29-year-old female",
+    "Adult Female: Fever, rash & arthralgia (dengue vs autoimmune)": {
+        "patient_group": "Adult Female",
+        "age_text": "29 years",
+        "weight_kg": "58",
+        "diet_preference": "Vegetarian",
+        "focus_disease": "Dengue Fever",
         "vitals": "T 38.7 C, HR 106 bpm, BP 102/66 mmHg, RR 18/min, SpO2 98% on RA",
         "hpi": (
             "5 days of high fever, retro-orbital headache, severe myalgia, symmetric wrist/knee arthralgia, "
@@ -62,7 +113,34 @@ SAMPLE_CASES = {
         "comorbidities": "History of mild intermittent asthma",
         "medications": "Taking OTC Ibuprofen 600 mg TID for joint pain",
         "allergies": "Sulfa drugs (rash)",
+        "imaging_modality": "None",
+        "imaging_findings": "",
     },
+}
+
+SAMPLE_FOOD_PRODUCTS = {
+    "Instant Salted Masala Noodles": (
+        "Product: Instant Salted Masala Noodles\n"
+        "Ingredients: Refined wheat flour (maida), palm oil, iodized salt, monosodium glutamate (MSG), "
+        "garlic powder, onion powder, chili, turmeric, potassium chloride, hydrolyzed vegetable protein, "
+        "maltodextrin, sugar. Sodium: 1180 mg per serving. Potassium: 420 mg per serving."
+    ),
+    "Whey & Peanut Protein Bar": (
+        "Product: High-Protein Whey & Peanut Bar\n"
+        "Ingredients: Whey protein isolate (milk), roasted peanuts, honey, glucose syrup, dark chocolate coating "
+        "(sugar, cocoa butter, milk solids, soy lecithin), chicory root fiber, sea salt. "
+        "Protein: 20 g, Added Sugar: 14 g, Potassium: 280 mg."
+    ),
+    "Oats, Chia & Almond Unsweetened Bowl": (
+        "Product: Plain Rolled Oats, Chia & Almond Mix\n"
+        "Ingredients: 100% whole grain rolled oats, chia seeds, sliced almonds, ground flaxseed, cinnamon. "
+        "Added Sugar: 0 g, Sodium: 5 mg, Fiber: 9 g."
+    ),
+    "Carbonated Cola Soft Drink": (
+        "Product: Classic Cola Soda (350 mL)\n"
+        "Ingredients: Carbonated water, high-fructose corn syrup (39 g sugar), caramel color, phosphoric acid, "
+        "natural flavors, caffeine (34 mg)."
+    ),
 }
 
 
@@ -82,16 +160,42 @@ def get_compiled_graph(api_key: str):
     return build_clinical_graph(api_key)
 
 
+def extract_uploaded_document_text(uploaded_file) -> str:
+    """Extract readable text from an uploaded PDF, TXT, or MD medical document."""
+    if uploaded_file is None:
+        return ""
+    name = uploaded_file.name.lower()
+    raw_bytes = uploaded_file.getvalue()
+    if name.endswith(".pdf"):
+        reader = PdfReader(io.BytesIO(raw_bytes))
+        pages = [page.extract_text() or "" for page in reader.pages[:15]]
+        return "\n".join(pages).strip()[:6000]
+    return raw_bytes.decode("utf-8", errors="replace").strip()[:6000]
+
+
+def inspect_uploaded_image(uploaded_image) -> tuple[Image.Image | None, str]:
+    """Load uploaded X-ray/CT/MRI or food cover image and compute basic image metadata."""
+    if uploaded_image is None:
+        return None, ""
+    img = Image.open(uploaded_image)
+    gray = img.convert("L")
+    stat = ImageStat.Stat(gray)
+    meta = (
+        f"File: {uploaded_image.name} | Format: {img.format or 'Image'} | "
+        f"Resolution: {img.width}x{img.height}px | Mean intensity: {stat.mean[0]:.1f}/255"
+    )
+    return img, meta
+
+
 def init_session_state():
-    default_case = SAMPLE_CASES["Complex sepsis + DKA overlap (CKD on metformin)"]
-    st.session_state.setdefault("age_sex", default_case["age_sex"])
-    st.session_state.setdefault("vitals", default_case["vitals"])
-    st.session_state.setdefault("hpi", default_case["hpi"])
-    st.session_state.setdefault("comorbidities", default_case["comorbidities"])
-    st.session_state.setdefault("medications", default_case["medications"])
-    st.session_state.setdefault("allergies", default_case["allergies"])
+    default_case = SAMPLE_CASES["Adult Male: Sepsis + DKA overlap (CKD on metformin)"]
+    for key, val in default_case.items():
+        st.session_state.setdefault(key, val)
     st.session_state.setdefault("last_result", None)
     st.session_state.setdefault("last_elapsed", None)
+    st.session_state.setdefault("food_analysis", None)
+    st.session_state.setdefault("food_product_name", "Instant Salted Masala Noodles")
+    st.session_state.setdefault("food_ingredients", SAMPLE_FOOD_PRODUCTS["Instant Salted Masala Noodles"])
 
 
 init_session_state()
@@ -109,21 +213,22 @@ with st.sidebar:
     )
     if st.button("Load vignette into form", icon=":material/clinical_notes:", width="stretch"):
         sample = SAMPLE_CASES[selected_sample]
-        for field in ("age_sex", "vitals", "hpi", "comorbidities", "medications", "allergies"):
-            st.session_state[field] = sample[field]
+        for field, val in sample.items():
+            st.session_state[field] = val
         st.rerun()
 
     st.divider()
-    st.subheader("Multi-agent pattern", anchor=False)
+    st.subheader("4-Specialist parallel board", anchor=False)
     st.markdown(
         "- **Stage 1 (Router):** Triage acuity & organ systems\n"
-        "- **Stage 2 (Parallel workers):** Differential, Diagnostics & Pharmacology agents run concurrently\n"
-        "- **Stage 3 (Maker-Checker):** Chief Synthesizer drafted plan audited by Safety Reviewer"
+        "- **Stage 2 (Parallel workers):** Differential, Diagnostics/Imaging, Pharmacology & Nutrition agents\n"
+        "- **Stage 3 (Maker-Checker):** Chief Synthesizer + Safety Reviewer loop"
     )
 
     st.divider()
     st.warning(
-        "Educational clinical decision-support prototype. Always verify with clinical judgment and local protocols.",
+        "Educational clinical decision-support prototype. Always verify imaging, pediatric dosing, "
+        "and diet plans with a licensed physician.",
         title="Clinical disclaimer",
         icon=":material/health_and_safety:",
     )
@@ -131,8 +236,8 @@ with st.sidebar:
 # ------------------------------------------------------------------ Header
 st.title("ClinicalDx: Multi-agent disease consultation", anchor=False)
 st.caption(
-    "Complex multi-system differential diagnosis, parallel diagnostic/pharmacology workup, "
-    "and automated safety reflection powered by LangGraph + Groq."
+    "Adult & pediatric multi-system diagnosis, X-ray/CT/MRI & prior-record integration, "
+    "medicines for the affected disease, tailored Veg/Non-Veg/Vegan diet, and food-label safety scoring."
 )
 
 api_key = resolve_groq_api_key()
@@ -145,54 +250,154 @@ if not api_key:
     )
     st.stop()
 
-# ------------------------------------------------------------------ Intake Form
+# ------------------------------------------------------------------ Intake & Uploads
 with st.container(border=True):
-    st.subheader("Patient clinical intake", anchor=False)
-    with st.form("patient_intake_form", border=False):
-        col1, col2 = st.columns([1, 2])
-        with col1:
-            age_sex = st.text_input("Age & sex", key="age_sex")
-        with col2:
-            vitals = st.text_input("Vital signs", key="vitals")
+    st.subheader("1. Patient demographics, diet & disease focus", anchor=False)
+    d1, d2, d3 = st.columns([2, 1, 1])
+    with d1:
+        patient_group = st.segmented_control(
+            "Patient group",
+            options=PATIENT_GROUPS,
+            key="patient_group",
+        )
+        if not patient_group:
+            patient_group = "Adult Male"
+    with d2:
+        age_text = st.text_input("Age", key="age_text", placeholder="e.g., 64 years or 6 years")
+    with d3:
+        weight_kg = st.text_input("Weight (kg)", key="weight_kg", placeholder="e.g., 70 or 20")
 
-        hpi = st.text_area(
-            "Chief complaint & history of present illness (HPI)",
-            key="hpi",
-            height=95,
+    f1, f2 = st.columns([1, 1])
+    with f1:
+        diet_preference = st.segmented_control(
+            "Dietary preference",
+            options=DIET_OPTIONS,
+            key="diet_preference",
+        )
+        if not diet_preference:
+            diet_preference = "Vegetarian"
+    with f2:
+        focus_disease = st.selectbox(
+            "Suspected / focus disease",
+            options=DISEASE_OPTIONS,
+            key="focus_disease",
         )
 
-        c1, c2, c3 = st.columns(3)
-        with c1:
-            comorbidities = st.text_area("Comorbidities", key="comorbidities", height=80)
-        with c2:
-            medications = st.text_area("Current medications", key="medications", height=80)
-        with c3:
-            allergies = st.text_area("Allergies", key="allergies", height=80)
+    st.subheader("2. Clinical history & vitals", anchor=False)
+    vitals = st.text_input("Vital signs", key="vitals")
+    hpi = st.text_area(
+        "Chief complaint & history of present illness (HPI)",
+        key="hpi",
+        height=90,
+    )
 
-        submitted = st.form_submit_button(
-            "Run multi-agent clinical board",
-            type="primary",
-            icon=":material/play_arrow:",
-            width="stretch",
+    c1, c2, c3 = st.columns(3)
+    with c1:
+        comorbidities = st.text_area("Comorbidities", key="comorbidities", height=75)
+    with c2:
+        medications = st.text_area("Current medications", key="medications", height=75)
+    with c3:
+        allergies = st.text_area("Allergies", key="allergies", height=75)
+
+    st.subheader("3. Imaging scan (X-ray / CT / MRI) & previous medical document", anchor=False)
+    img_col, doc_col = st.columns(2)
+
+    with img_col:
+        imaging_modality = st.segmented_control(
+            "Imaging modality",
+            options=IMAGING_MODALITIES,
+            key="imaging_modality",
         )
+        if not imaging_modality:
+            imaging_modality = "None"
+        scan_file = st.file_uploader(
+            "Upload X-ray, CT, or MRI scan image (optional)",
+            type=["png", "jpg", "jpeg", "webp"],
+            key="scan_uploader",
+        )
+        scan_meta = ""
+        if scan_file is not None:
+            scan_img, scan_meta = inspect_uploaded_image(scan_file)
+            if scan_img is not None:
+                st.image(
+                    scan_img,
+                    caption=scan_meta,
+                    alt=f"Uploaded {imaging_modality} medical scan preview",
+                    width=320,
+                )
+                st.caption(
+                    "Note: Groq `gpt-oss-120b` is text-only; enter or paste radiology findings below so specialists correlate the scan."
+                )
+        imaging_findings = st.text_area(
+            "Radiology scan findings / impression",
+            key="imaging_findings",
+            height=80,
+            placeholder="Paste X-ray, CT, or MRI findings here (e.g., RLL consolidation, perinephric stranding)...",
+        )
+
+    with doc_col:
+        prior_doc = st.file_uploader(
+            "Upload previous medical document (PDF, TXT, MD)",
+            type=["pdf", "txt", "md"],
+            key="prior_doc_uploader",
+        )
+        prior_doc_text = ""
+        if prior_doc is not None:
+            try:
+                prior_doc_text = extract_uploaded_document_text(prior_doc)
+                st.success(f"Extracted {len(prior_doc_text)} characters from `{prior_doc.name}`.", icon=":material/description:")
+                doc_preview = st.expander("Preview extracted medical document", on_change="rerun")
+                if doc_preview.open:
+                    with doc_preview:
+                        st.text(prior_doc_text[:2000])
+            except Exception as exc:
+                st.error(f"Could not read `{prior_doc.name}`: {exc}", title="Document parse error")
+
+        prior_notes = st.text_area(
+            "Additional prior history / lab notes (optional)",
+            key="prior_notes",
+            height=80,
+            placeholder="Paste prior discharge summary, creatinine trend, or recent labs...",
+        )
+
+    run_board = st.button(
+        "Run multi-agent clinical board",
+        type="primary",
+        icon=":material/play_arrow:",
+        width="stretch",
+    )
 
 # ------------------------------------------------------------------ Execution
-if submitted:
+if run_board:
     if not hpi.strip():
         st.error("Please enter a chief complaint and HPI before running the board.", title="Missing clinical history")
     else:
+        imaging_block = (
+            f"Imaging Modality: {imaging_modality}\n"
+            f"Scan Attachment: {scan_meta or 'None'}\n"
+            f"Radiology Findings: {imaging_findings.strip() or 'None provided'}"
+        )
+        prior_block = "\n".join(p for p in [prior_doc_text, prior_notes.strip()] if p) or "None provided"
+
         patient_case = (
-            f"Patient: {age_sex.strip()}\n"
+            f"Patient Group: {patient_group} | Age: {age_text.strip() or 'Not specified'} | "
+            f"Weight: {weight_kg.strip() + ' kg' if weight_kg.strip() else 'Not specified'}\n"
+            f"Dietary Preference: {diet_preference}\n"
+            f"Selected / Focus Disease: {focus_disease}\n"
             f"Vitals: {vitals.strip()}\n"
             f"Chief Complaint & HPI: {hpi.strip()}\n"
             f"Comorbidities: {comorbidities.strip() or 'None reported'}\n"
             f"Current Medications: {medications.strip() or 'None reported'}\n"
-            f"Allergies: {allergies.strip() or 'NKDA'}"
+            f"Allergies: {allergies.strip() or 'NKDA'}\n\n"
+            f"{imaging_block}\n\n"
+            f"Previous Medical Document / Prior History:\n{prior_block}"
         )
 
         graph = get_compiled_graph(api_key)
         initial_state = {
             "patient_case": patient_case,
+            "diet_preference": diet_preference,
+            "patient_group": patient_group,
             "acuity": "",
             "primary_systems": [],
             "triage_summary": "",
@@ -200,6 +405,8 @@ if submitted:
             "primary_disease": "",
             "recommended_medicines": [],
             "medications_to_hold": [],
+            "diet_precautions": [],
+            "meal_plan_for_preference": "",
             "draft_plan": "",
             "revision_round": 0,
             "safety_verdict": "",
@@ -213,7 +420,7 @@ if submitted:
         start_time = time.perf_counter()
 
         try:
-            with st.status("Running multi-agent clinical board...", expanded=True) as status:
+            with st.status("Running 4-specialist multi-agent clinical board...", expanded=True) as status:
                 for update in graph.stream(initial_state, stream_mode="updates"):
                     for node_name, node_output in update.items():
                         if node_name == "triage_router":
@@ -231,7 +438,7 @@ if submitted:
                             final_state.update(node_output)
                             st.write(
                                 f":material/edit_note: **Chief Synthesizer (Maker):** "
-                                f"Drafted plan (Round {node_output['revision_round']})."
+                                f"Drafted report, medicines & {diet_preference} plan (Round {node_output['revision_round']})."
                             )
                         elif node_name == "safety_reviewer":
                             audits = node_output.get("audit_history", [])
@@ -259,13 +466,12 @@ if submitted:
                 icon=":material/error:",
             )
 
-# ------------------------------------------------------------------ Results
+# ------------------------------------------------------------------ Results Tabs
 result = st.session_state.get("last_result")
 elapsed = st.session_state.get("last_elapsed")
 
 if result:
     st.divider()
-
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Triage acuity", result["acuity"], border=True, height="stretch")
     m2.metric(
@@ -290,12 +496,13 @@ if result:
         height="stretch",
     )
 
-    tab_report, tab_specialists, tab_audit, tab_arch = st.tabs(
+    tab_report, tab_diet, tab_food_label, tab_specialists, tab_audit = st.tabs(
         [
             ":material/assignment: Clinical report & medicines",
+            ":material/restaurant: Diet & food precautions",
+            ":material/qr_code_scanner: Food label checker (%)",
             ":material/groups: Parallel specialist reports",
             ":material/verified_user: Safety & reflection audit",
-            ":material/hub: Architecture & benefits",
         ]
     )
 
@@ -309,9 +516,11 @@ if result:
             r1, r2 = st.columns(2)
             with r1:
                 st.markdown(f"**Primary suspected disease:** {primary_disease}")
+                st.markdown(f"**Patient group:** {result.get('patient_group', 'Adult')}")
                 st.markdown(f"**Primary organ systems:** {', '.join(result['primary_systems'])}")
             with r2:
                 st.markdown(f"**Triage acuity:** `{result['acuity']}`")
+                st.markdown(f"**Diet preference:** {result.get('diet_preference', 'Vegetarian')}")
                 st.markdown(f"**Safety audit sign-off:** `{result['safety_verdict']}` ({result['safety_score']}/10)")
             st.markdown(f"**Triage summary:** {result['triage_summary']}")
 
@@ -349,12 +558,14 @@ if result:
             for m in meds
         )
         hold_md = "\n".join(f"- {item}" for item in hold_meds) if hold_meds else "- None flagged"
+        diet_prec_md = "\n".join(f"- {p}" for p in result.get("diet_precautions", [])) or "- None"
         full_report_md = (
             f"# ClinicalDx Consultation Report\n"
             f"- **Generated:** {datetime.now().strftime('%Y-%m-%d %H:%M')}\n"
+            f"- **Patient Group:** {result.get('patient_group', '')}\n"
+            f"- **Diet Preference:** {result.get('diet_preference', '')}\n"
             f"- **Primary Suspected Disease:** {primary_disease}\n"
             f"- **Triage Acuity:** {result['acuity']}\n"
-            f"- **Primary Organ Systems:** {', '.join(result['primary_systems'])}\n"
             f"- **Safety Audit:** {result['safety_verdict']} ({result['safety_score']}/10)\n\n"
             f"## Patient Case\n{result['patient_case']}\n\n"
             f"## Recommended Medicines for Affected Disease\n"
@@ -362,6 +573,9 @@ if result:
             f"|---|---|---|---|\n"
             f"{meds_md}\n\n"
             f"## Medications to Hold or Avoid\n{hold_md}\n\n"
+            f"## Food Precautions\n{diet_prec_md}\n\n"
+            f"## Tailored Meal Plan ({result.get('diet_preference', '')})\n"
+            f"{result.get('meal_plan_for_preference', '')}\n\n"
             f"## Clinical Assessment & Management Plan\n{result['draft_plan']}\n"
         )
         st.download_button(
@@ -371,6 +585,113 @@ if result:
             mime="text/markdown",
             icon=":material/download:",
         )
+
+    with tab_diet:
+        st.subheader(
+            f"Food precautions & {result.get('diet_preference', 'Vegetarian')} meal plan",
+            anchor=False,
+        )
+        precautions = result.get("diet_precautions", [])
+        if precautions:
+            with st.container(border=True):
+                st.markdown("**Disease & medication food precautions:**")
+                for item in precautions:
+                    st.markdown(f"- {item}")
+        meal_plan = result.get("meal_plan_for_preference", "")
+        if meal_plan:
+            with st.container(border=True):
+                st.markdown(f"**Tailored {result.get('diet_preference', '')} meal plan ({result.get('patient_group', '')}):**")
+                st.markdown(meal_plan)
+
+    with tab_food_label:
+        st.subheader("Product cover & ingredients safety checker", anchor=False)
+        st.caption(
+            "Import or paste packaged food cover ingredients to evaluate whether it is good to eat "
+            "for this patient's affected disease, medications, allergies, and diet preference."
+        )
+
+        p1, p2 = st.columns([1, 1])
+        with p1:
+            sample_food_key = st.selectbox(
+                "Load sample packaged product cover",
+                options=list(SAMPLE_FOOD_PRODUCTS.keys()),
+                key="sample_food_select",
+            )
+            if st.button("Load sample ingredients", icon=":material/inventory_2:"):
+                st.session_state["food_product_name"] = sample_food_key
+                st.session_state["food_ingredients"] = SAMPLE_FOOD_PRODUCTS[sample_food_key]
+                st.rerun()
+
+            cover_img_file = st.file_uploader(
+                "Upload product cover photo (optional preview)",
+                type=["png", "jpg", "jpeg", "webp"],
+                key="cover_img_uploader",
+            )
+            if cover_img_file is not None:
+                c_img, c_meta = inspect_uploaded_image(cover_img_file)
+                if c_img is not None:
+                    st.image(c_img, caption=c_meta, alt="Uploaded packaged food cover preview", width=260)
+
+        with p2:
+            label_doc = st.file_uploader(
+                "Import ingredients from TXT or PDF label",
+                type=["txt", "pdf", "md"],
+                key="label_doc_uploader",
+            )
+            if label_doc is not None:
+                try:
+                    extracted_label = extract_uploaded_document_text(label_doc)
+                    st.session_state["food_ingredients"] = extracted_label
+                    st.success(f"Imported ingredients from `{label_doc.name}`.", icon=":material/check:")
+                except Exception as exc:
+                    st.error(f"Could not read `{label_doc.name}`: {exc}", title="Label import error")
+
+            food_product_name = st.text_input("Product name", key="food_product_name")
+            food_ingredients = st.text_area(
+                "Product cover ingredients & nutrition facts",
+                key="food_ingredients",
+                height=130,
+            )
+
+        if st.button("Analyze ingredients (%)", type="primary", icon=":material/fact_check:"):
+            if not food_ingredients.strip():
+                st.error("Please paste or import ingredients to analyze.", title="Missing ingredients")
+            else:
+                with st.spinner("Evaluating ingredients against disease, meds, allergies & diet..."):
+                    analysis = analyze_food_ingredients(
+                        api_key=api_key,
+                        ingredients_text=food_ingredients.strip(),
+                        product_name=food_product_name.strip(),
+                        patient_context=result["patient_case"],
+                        primary_disease=result.get("primary_disease", ""),
+                        diet_preference=result.get("diet_preference", diet_preference),
+                        patient_group=result.get("patient_group", patient_group),
+                    )
+                    st.session_state["food_analysis"] = analysis.model_dump()
+
+        food_res = st.session_state.get("food_analysis")
+        if food_res:
+            pct = max(0, min(100, int(food_res["suitability_percentage"])))
+            verdict = food_res["verdict"]
+            with st.container(border=True):
+                fc1, fc2 = st.columns([1, 2])
+                with fc1:
+                    st.metric("Suitability score", f"{pct}%", delta=verdict, border=True)
+                    st.progress(pct / 100.0)
+                with fc2:
+                    if verdict == "Good to Eat":
+                        st.success(food_res["summary_explanation"], title=f"{verdict} ({pct}%)", icon=":material/check_circle:")
+                    elif verdict == "Eat with Caution":
+                        st.warning(food_res["summary_explanation"], title=f"{verdict} ({pct}%)", icon=":material/warning:")
+                    else:
+                        st.error(food_res["summary_explanation"], title=f"{verdict} ({pct}%)", icon=":material/block:")
+                    st.markdown(f"**Diet match:** {food_res['diet_compatibility']}")
+                    st.markdown(f"**Safer alternative:** {food_res['safer_alternative']}")
+
+                if food_res["flagged_ingredients"]:
+                    st.markdown("**Ingredient-by-ingredient clinical & dietary flags:**")
+                    for flag in food_res["flagged_ingredients"]:
+                        st.markdown(f"- {flag}")
 
     with tab_specialists:
         reports = result["specialist_reports"]
@@ -398,29 +719,3 @@ if result:
                     st.success("No safety gaps or contraindications flagged.", icon=":material/check_circle:")
                 if entry["instructions"] and entry["instructions"].lower() != "none":
                     st.info(entry["instructions"], title="Revision instructions")
-
-    with tab_arch:
-        st.subheader("Why multi-agent instead of a single LLM prompt?", anchor=False)
-        b1, b2, b3 = st.columns(3)
-        with b1:
-            with st.container(border=True, height="stretch"):
-                st.markdown("**:material/bolt: Parallel speed (Orchestrator-Workers)**")
-                st.markdown(
-                    "Differential Diagnosis, Diagnostic Workup, and Pharmacology run concurrently via LangGraph `Send`, "
-                    "reducing end-to-end latency compared to sequential prompting."
-                )
-        with b2:
-            with st.container(border=True, height="stretch"):
-                st.markdown("**:material/construction: Tool & prompt specialization**")
-                st.markdown(
-                    "Each specialist has focused clinical instructions and isolated tools "
-                    "(`lookup_disease_criteria`, `lookup_diagnostic_panel`, `check_drug_safety`), "
-                    "preventing cross-domain cognitive overload."
-                )
-        with b3:
-            with st.container(border=True, height="stretch"):
-                st.markdown("**:material/shield: Maker-Checker safety reflection**")
-                st.markdown(
-                    "An independent Safety Reviewer audits the synthesized plan against allergies, "
-                    "renal/hepatic comorbidities, and red-flag mimics before final sign-off."
-                )

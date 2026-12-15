@@ -54,6 +54,34 @@ DISEASE_CRITERIA_DB: dict[str, str] = {
         "Systemic Lupus Erythematosus (SLE) Flare: Fever, malar/discoid rash, inflammatory arthralgia, serositis, "
         "cytopenias, proteinuria/active urine sediment (lupus nephritis). Red flags: rapidly rising creatinine, CNS lupus."
     ),
+    "typhoid": (
+        "Typhoid / Enteric Fever: Stepwise persistent fever, headache, abdominal pain, relative bradycardia (Faget sign), "
+        "rose spots, constipation or pea-soup diarrhea. Red flags: intestinal perforation, GI hemorrhage, encephalopathy."
+    ),
+    "malaria": (
+        "Malaria: Cyclical fever with chills/rigors, headache, myalgia, anemia, splenomegaly, thrombocytopenia. "
+        "Red flags (severe P. falciparum): cerebral malaria, ARDS, hypoglycemia, severe anemia, AKI, parasitemia > 5%."
+    ),
+    "ckd": (
+        "CKD Flare / Acute-on-Chronic Kidney Injury: Rising creatinine/BUN, oliguria, hyperkalemia, metabolic acidosis, "
+        "fluid overload/pulmonary edema. Red flags: K+ >= 6.5 or ECG changes, uremic pericarditis/encephalopathy, refractory overload."
+    ),
+    "asthma": (
+        "Asthma / COPD Exacerbation: Acute wheezing, dyspnea, chest tightness, prolonged expiration, tachypnea. "
+        "Red flags: silent chest, inability to speak in full sentences, SpO2 < 90%, hypercapnia/fatigue."
+    ),
+    "stroke": (
+        "Acute Ischemic Stroke / TIA: Sudden focal neurologic deficit (FAST: facial droop, arm weakness, speech difficulty), "
+        "ataxia, vision loss. Red flags: last-known-well <= 4.5h (thrombolysis window), brainstem signs, hemorrhage on CT."
+    ),
+    "appendicitis": (
+        "Acute Appendicitis: Periumbilical pain migrating to RLQ (McBurney point), anorexia, nausea, low-grade fever, "
+        "rebound tenderness. Red flags: diffuse peritonitis (perforation), high fever, sepsis."
+    ),
+    "hepatitis": (
+        "Acute Hepatitis: Malaise, anorexia, RUQ tenderness, jaundice, dark urine, markedly elevated AST/ALT (> 10x ULN). "
+        "Red flags (acute liver failure): coagulopathy (INR >= 1.5) + hepatic encephalopathy."
+    ),
 }
 
 DIAGNOSTIC_PANELS_DB: dict[str, str] = {
@@ -68,6 +96,13 @@ DIAGNOSTIC_PANELS_DB: dict[str, str] = {
     "pneumonia": "STAT: CXR (PA/lateral), pulse oximetry/ABG if hypoxic, CBC, BMP, blood cultures (if severe/hospitalized), sputum Gram stain/culture, respiratory viral PCR, urinary Legionella/pneumococcal Ag if severe.",
     "heart failure": "STAT: BNP or NT-proBNP, ECG, hs-troponin, CXR, BMP (renal function & electrolytes), CBC, TSH, transthoracic echocardiogram.",
     "lupus": "STAT: CBC, CMP, urinalysis with microscopy + urine protein/creatinine ratio, ESR/CRP, ANA, anti-dsDNA, C3/C4 complement levels, blood cultures to exclude infection.",
+    "typhoid": "STAT: Blood cultures (highest yield week 1), CBC, CMP/LFTs, stool/urine cultures, abdominal X-ray/CT if perforation suspected.",
+    "malaria": "STAT: Thick and thin peripheral blood smears (gold standard) + malaria rapid diagnostic test (RDT), CBC, CMP, blood glucose, lactate, G6PD screen before primaquine.",
+    "ckd": "STAT: BMP (K+, HCO3, Cr/BUN), 12-lead ECG (hyperkalemia), VBG, urinalysis + urine Na/Cr, renal ultrasound (rule out obstruction), CXR.",
+    "asthma": "STAT: Pulse oximetry, peak expiratory flow (PEF), VBG/ABG if severe, CXR (rule out pneumothorax/pneumonia), CBC, BMP.",
+    "stroke": "STAT: Non-contrast CT head IMMEDIATELY (rule out hemorrhage), fingerstick glucose, coagulation panel (PT/INR, aPTT), CBC, BMP, ECG, CT angiography head/neck.",
+    "appendicitis": "STAT: CBC, CMP, urinalysis + urine hCG (if female of childbearing potential), RLQ ultrasound (preferred in children/pregnancy) or CT abdomen/pelvis with contrast.",
+    "hepatitis": "STAT: CMP (AST, ALT, ALP, total/direct bilirubin), PT/INR, CBC, acetaminophen level, viral hepatitis panel (HAV IgM, HBsAg, anti-HBc IgM, HCV Ab), RUQ ultrasound.",
 }
 
 DRUG_SAFETY_DB: dict[str, str] = {
@@ -231,6 +266,49 @@ DISEASE_TREATMENT_DB: dict[str, str] = {
         "- Mild-moderate flare: Prednisone 0.5 mg/kg/day PO taper + continue/start Hydroxychloroquine 200-400 mg PO daily.\n"
         "- Severe organ-threatening flare (e.g., lupus nephritis/CNS): Methylprednisolone 500-1000 mg IV daily x3 days + immunosuppression (Mycophenolate mofetil or Cyclophosphamide) after ruling out infection."
     ),
+    "typhoid": (
+        "Typhoid / Enteric Fever First-Line Medicines:\n"
+        "- Moderate-severe / hospitalized: Ceftriaxone 2 g IV q24h (pediatric: 50-75 mg/kg/day, max 2 g) for 10-14 days.\n"
+        "- Uncomplicated oral: Azithromycin 1 g PO day 1 then 500 mg PO daily x6 days (pediatric: 20 mg/kg/day).\n"
+        "- Supportive: Oral/IV rehydration and Acetaminophen PRN."
+    ),
+    "malaria": (
+        "Malaria First-Line Medicines:\n"
+        "- Uncomplicated P. falciparum: Artemether-lumefantrine (weight-based PO x3 days) or Atovaquone-proguanil.\n"
+        "- Severe malaria: IV Artesunate 2.4 mg/kg at 0, 12, 24h (3.0 mg/kg if child < 20 kg), then switch to oral ACT.\n"
+        "- Note: Check G6PD before Primaquine/Tafenoquine for P. vivax/ovale."
+    ),
+    "ckd": (
+        "CKD Flare / Hyperkalemia First-Line Medicines:\n"
+        "- Cardiac membrane stabilization (if ECG changes or K+ >= 6.5): Calcium gluconate 10% 1 g IV over 2-5 min.\n"
+        "- Intracellular K+ shift: Regular insulin 5-10 units IV + Dextrose 50% 25 g IV + nebulized Albuterol 10-20 mg.\n"
+        "- K+ elimination: Loop diuretic (Furosemide IV if urine output present) or Sodium zirconium cyclosilicate 10 g PO.\n"
+        "- STRICTLY AVOID NSAIDs, K+-sparing diuretics, and nephrotoxins; hold ACEi/ARB/Metformin."
+    ),
+    "asthma": (
+        "Asthma / COPD Exacerbation First-Line Medicines:\n"
+        "- Short-acting bronchodilator: Albuterol 2.5-5 mg nebulized q20min x3 + Ipratropium 0.5 mg neb.\n"
+        "- Systemic corticosteroid: Prednisone 40-50 mg PO (pediatric: 1-2 mg/kg, max 60 mg) or Methylprednisolone IV.\n"
+        "- Severe/refractory: Magnesium sulfate 2 g IV over 20 min (pediatric: 25-50 mg/kg, max 2 g); O2 target 92-95% (88-92% in COPD)."
+    ),
+    "stroke": (
+        "Acute Ischemic Stroke First-Line Medicines:\n"
+        "- If CT excludes hemorrhage & within 4.5h without contraindications: Alteplase 0.9 mg/kg IV (max 90 mg) or Tenecteplase 0.25 mg/kg IV.\n"
+        "- Antiplatelet (if NOT receiving thrombolysis, or 24h post-tPA): Aspirin 160-325 mg PO/PR.\n"
+        "- BP management: Labetalol or Nicardipine IV only if BP > 185/110 (pre-tPA) or > 220/120 (non-tPA)."
+    ),
+    "appendicitis": (
+        "Acute Appendicitis First-Line Medicines:\n"
+        "- Pre-op IV antibiotics: Cefoxitin 2 g IV q6h OR Ceftriaxone 2 g IV + Metronidazole 500 mg IV (pediatric weight-based). "
+        "If severe penicillin allergy: Ciprofloxacin + Metronidazole.\n"
+        "- IV Fluids + Acetaminophen/careful analgesia + surgical consultation (appendectomy)."
+    ),
+    "hepatitis": (
+        "Acute Hepatitis First-Line Medicines:\n"
+        "- Acetaminophen toxicity suspected: N-acetylcysteine (NAC) IV/PO immediately.\n"
+        "- Supportive care: IV hydration, Ondansetron 4 mg IV/PO PRN.\n"
+        "- STRICTLY AVOID hepatotoxins (acetaminophen, alcohol, NSAIDs, unnecessary herbal supplements)."
+    ),
 }
 
 
@@ -247,6 +325,77 @@ def lookup_disease_treatment(disease_or_syndrome: str) -> str:
             "No exact local regimen indexed for '" + disease_or_syndrome + "'. "
             "Available indexed regimens: " + ", ".join(DISEASE_TREATMENT_DB.keys()) + ". "
             "Recommend guideline-directed therapy adjusted for allergies and renal/hepatic function."
+        )
+    return "\n\n".join(matches[:3])
+
+
+DISEASE_DIET_DB: dict[str, str] = {
+    "ckd": (
+        "CKD / Renal Diet Precautions: Restrict sodium (< 2 g/day), potassium (limit bananas, oranges, potatoes, tomatoes, coconut water), "
+        "phosphorus (limit dark colas, processed cheese/meats), and excessive protein load. "
+        "Veg: bottle gourd, apples, berries, rice, moong dal in controlled portions. "
+        "Non-Veg: small portions of egg whites or poached white fish. Vegan: low-K+ veggies, rice/oats, measured tofu."
+    ),
+    "dka": (
+        "Diabetes / Post-DKA Diet Precautions: Zero simple sugars, juices, or sodas. Low-glycemic complex carbs + high fiber + adequate hydration. "
+        "Veg: oats, paneer/Greek yogurt, non-starchy veggies. Non-Veg: grilled chicken/fish, boiled eggs with salad. "
+        "Vegan: chia-oats, sprouted legumes, tofu stir-fry, unsweetened almond milk."
+    ),
+    "sepsis": (
+        "Sepsis Recovery / Acute Infection Diet: High-protein, easily digestible, nutrient-dense meals + aggressive hydration once oral intake is safe. "
+        "Avoid raw/unpasteurized foods and street/uncooked salads during acute immunosuppression/illness. "
+        "Veg: khichdi/lentil soup, paneer/curd. Non-Veg: chicken bone broth, soft-boiled eggs, steamed fish. "
+        "Vegan: warm lentil/quinoa soup, blended pea-protein smoothie, steamed tofu."
+    ),
+    "pancreatitis": (
+        "Acute Pancreatitis / Biliary Diet Precautions: NPO initially until pain/nausea resolve, then STRICTLY low-fat, bland, small frequent meals. "
+        "Avoid fried foods, butter/ghee, full-fat dairy, fatty red meats, alcohol, and caffeine. "
+        "Veg: clear broths, rice gruel, steamed veggies, skim curd. Non-Veg: egg whites, skinless poached chicken breast. "
+        "Vegan: clear vegetable broth, soft rice, mashed sweet potato, steamed lentils."
+    ),
+    "dengue": (
+        "Dengue / Thrombocytopenia Diet Precautions: Aggressive oral hydration (ORS, coconut water, soups), soft easily digestible foods. "
+        "Avoid spicy, oily, acidic foods (gastritis/bleed risk) and dark-colored drinks that mimic melena/hematemesis. "
+        "Veg: papaya leaf/kiwi/pomegranate (if tolerated), khichdi, curd. Non-Veg: clear chicken soup, soft eggs. "
+        "Vegan: ORS, vegetable broth, soft oats, steamed mashed veggies."
+    ),
+    "typhoid": (
+        "Typhoid / Enteric Fever Diet Precautions: Low-residue, soft, well-cooked bland diet + high fluids. "
+        "STRICTLY avoid raw salads, high-fiber skins/seeds, spicy/fried foods, and unboiled water. "
+        "Veg: boiled rice, curd, mashed potato, banana. Non-Veg: clear chicken broth, poached egg. "
+        "Vegan: well-cooked white rice/congee, banana, boiled peeled apples, clear veg soup."
+    ),
+    "warfarin": (
+        "Anticoagulation / PE / ACS Diet Precautions: Keep Vitamin K intake CONSISTENT daily (don't suddenly binge spinach/kale/broccoli on Warfarin). "
+        "Limit sodium, trans fats, and excess alcohol; avoid cranberry juice/grapefruit interactions. "
+        "Heart-healthy: oats, berries, olive oil, walnuts (Veg/Vegan) or fatty fish/skinless poultry (Non-Veg)."
+    ),
+    "hepatitis": (
+        "Acute Hepatitis Diet Precautions: Zero alcohol, zero raw shellfish, low saturated fat, small frequent carbohydrate-rich meals for energy. "
+        "Avoid herbal supplements/liver-toxic teas. "
+        "Veg: steamed rice, dal, fruit, low-fat curd. Non-Veg: egg whites, steamed lean fish. Vegan: oats, steamed veggies, lentil soup."
+    ),
+    "asthma": (
+        "Asthma / COPD Diet Precautions: Avoid sulfite-rich processed foods (dried fruits, wine, pickled items) and cold carbonated triggers if sensitive; "
+        "anti-inflammatory omega-3s and vitamin D/antioxidants help airway inflammation. "
+        "Veg: turmeric-ginger soup, walnuts, flaxseed. Non-Veg: salmon/mackerel, warm chicken soup. Vegan: chia/flax, warm lentil stew, berries."
+    ),
+}
+
+
+@tool
+def lookup_disease_diet(disease_and_diet: str) -> str:
+    """Look up disease-specific food precautions and Vegetarian, Non-Vegetarian, and Vegan meal guidance."""
+    query = disease_and_diet.lower()
+    matches = [
+        val for key, val in DISEASE_DIET_DB.items()
+        if key in query or any(w in val.lower() for w in query.split() if len(w) > 3)
+    ]
+    if not matches:
+        return (
+            "No exact diet protocol indexed for '" + disease_and_diet + "'. "
+            "Apply balanced disease-appropriate nutrition: adequate hydration, minimal ultra-processed sugar/sodium, "
+            "and strict allergen/drug-food interaction avoidance."
         )
     return "\n\n".join(matches[:3])
 
